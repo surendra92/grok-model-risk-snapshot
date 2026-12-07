@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grok Model Risk Snapshot</title>
+<style>
+body{font-family:system-ui,Arial,sans-serif;max-width:820px;margin:2rem auto;padding:0 1rem;line-height:1.5;color:#111}
+label{display:block;font-weight:600;margin-top:1rem}
+input,select,textarea{width:100%;padding:.6rem;margin-top:.3rem;box-sizing:border-box}
+button{margin-top:1rem;padding:.7rem 1.2rem;font-size:1rem;cursor:pointer}
+#result{margin-top:1.5rem;border-top:2px solid #111;padding-top:1rem}
+.badge{display:inline-block;padding:.2rem .6rem;border-radius:999px;font-weight:700}
+.low{background:#d9f2d9}.medium{background:#fff3bf}.high{background:#ffd6d6}.critical{background:#f5b5b5}
+.error{color:#a00}
+.note{color:#555;font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>Grok Model Risk Snapshot</h1>
+<p>Paste a model description and get a structured, SR 11-7-style risk assessment from the Grok API. Your API key is entered in your browser and sent only to the Grok API (api.x.ai) for that request; it is not stored by this page.</p>
+<label for="apiKey">Grok API key (xAI)</label>
+<input id="apiKey" type="password" placeholder="xai-..." autocomplete="off">
+<p class="note">Get a key at <a href="https://console.x.ai/">console.x.ai</a>. The app calls <code>POST https://api.x.ai/v1/chat/completions</code> with model <code>grok-4</code>.</p>
+<label for="purpose">Model purpose</label>
+<textarea id="purpose" rows="3" placeholder="e.g. Estimate the probability of default for small-business loans to support credit decisions."></textarea>
+<label for="data">Data</label>
+<textarea id="data" rows="3" placeholder="e.g. 2019-2024 loan applications, bureau scores, bank statements; 12% missing income data."></textarea>
+<label for="modelType">Model type</label>
+<input id="modelType" placeholder="e.g. Gradient-boosted trees (XGBoost)" list="types">
+<datalist id="types"><option>Logistic regression</option><option>Gradient-boosted trees</option><option>Random forest</option><option>Neural network</option><option>Large language model</option><option>Rules-based scorecard</option></datalist>
+<label for="extra">Anything else (optional)</label>
+<textarea id="extra" rows="2" placeholder="e.g. Used in production since 2023; challenger model in development."></textarea>
+<div>
+<button id="sample" type="button">Use sample description</button>
+<button id="go" type="button">Generate risk snapshot</button>
+</div>
+<p id="status" aria-live="polite"></p>
+<div id="result"></div>
+<script>
+const $ = id => document.getElementById(id);
+$('sample').onclick = () => {
+  $('purpose').value = 'Estimate the probability of default for small-business loans to support credit decisions.';
+  $('data').value = '2019-2024 loan applications, bureau scores and bank statements; about 12% of income fields are missing; no data after 2024.';
+  $('modelType').value = 'Gradient-boosted trees (XGBoost)';
+  $('extra').value = 'In production since 2023; no challenger model yet.';
+};
+$('go').onclick = async () => {
+  const key = $('apiKey').value.trim();
+  const description = 'Purpose: ' + $('purpose').value.trim() + '\nData: ' + $('data').value.trim() + '\nModel type: ' + $('modelType').value.trim() + '\nOther: ' + $('extra').value.trim();
+  const out = $('result'), status = $('status');
+  out.innerHTML = '';
+  if (!key) { status.textContent = 'Enter a Grok API key first.'; return; }
+  if (!$('purpose').value.trim() || !$('data').value.trim() || !$('modelType').value.trim()) { status.textContent = 'Fill in purpose, data and model type.'; return; }
+  status.textContent = 'Asking Grok for a risk snapshot...';
+  const prompt = 'You are a model-risk validator following the US Federal Reserve SR 11-7 guidance on model risk management. Assess the model below and return ONLY valid JSON with this shape: {"risk_rating": "Low|Medium|High|Critical", "rating_rationale": "...", "key_risks": [{"risk": "...", "severity": "Low|Medium|High", "why": "..."}], "validation_checklist": [{"area": "Conceptual soundness|Data quality|Model development and testing|Ongoing monitoring|Outcomes analysis|Governance and controls", "check": "...", "status": "Pass|Needs work|Not evidenced"}]}. Include 4-7 key risks and 6-10 checklist items. Model description:\n' + description;
+  try {
+    const res = await fetch('https://api.x.ai/v1/chat/completions', {method: 'POST', headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key}, body: JSON.stringify({model: 'grok-4', messages: [{role: 'user', content: prompt}], temperature: 0.2})});
+    if (!res.ok) throw new Error('Grok API returned ' + res.status + ': ' + (await res.text()).slice(0, 300));
+    const data = await res.json();
+    const text = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+    const jsonText = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+    const snap = JSON.parse(jsonText);
+    const cls = String(snap.risk_rating || '').toLowerCase();
+    let html = '<h2>Risk snapshot</h2><p>Overall risk rating: <span class="badge ' + cls + '">' + snap.risk_rating + '</span></p><p>' + snap.rating_rationale + '</p><h3>Key risks</h3><ul>' + snap.key_risks.map(r => '<li><strong>' + r.risk + '</strong> (' + r.severity + ') — ' + r.why + '</li>').join('') + '</ul><h3>SR 11-7 validation checklist</h3><ul>' + snap.validation_checklist.map(c => '<li><strong>' + c.area + ':</strong> ' + c.check + ' — <em>' + c.status + '</em></li>').join('') + '</ul>';
+    out.innerHTML = html;
+    status.textContent = 'Done.';
+  } catch (e) {
+    status.textContent = '';
+    out.innerHTML = '<p class="error">Could not generate a snapshot: ' + String(e.message || e) + '</p><p>Check the API key and your network connection, then try again.</p>';
+  }
+};
+</script>
+</body>
+</html>
